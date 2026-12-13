@@ -1,0 +1,22 @@
+---
+description: Keep the README and roadmap current whenever behavior or plans change
+alwaysApply: true
+---
+
+# README and roadmap
+
+`README.md` is the English document. `README.ru.md`, `README.es.md`, and `README.zh.md` say the same thing. The roadmap is a section in each of those files.
+
+When a change affects what the app does, which platform it runs on, how to run it, or what is planned, update all four files in the same change, before finishing.
+
+- Shipped behavior moves into the description of what the app does now, and leaves the roadmap.
+- A new plan is added to the roadmap in the queue it belongs to: next, planned, or later.
+- A dropped plan is removed. A platform that is not supported is stated as unsupported.
+
+Leave the README alone when the change is internal only: a refactor, a log line, or a fix that does not change what a reader of the README would see.
+
+```markdown
+### Next
+
+**Sequences and transitions.** Line up a series of states, and the passage from one state to the next.
+```

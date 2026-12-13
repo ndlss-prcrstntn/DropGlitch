@@ -9,7 +9,8 @@ public class AudioBandRack : MonoBehaviour
     [SerializeField] AudioSpectrumAnalyzer analyzer;
 
     readonly List<AudioBandBinding> _bands = new List<AudioBandBinding>();
-    readonly Dictionary<string, float> _driveByEffect = new Dictionary<string, float>();
+    readonly Dictionary<int, float> _driveByLayer = new Dictionary<int, float>();
+    readonly Dictionary<int, float> _holdByLayer = new Dictionary<int, float>();
 
     static readonly Color[] Palette =
     {
@@ -26,20 +27,9 @@ public class AudioBandRack : MonoBehaviour
     public void Bind(AudioSpectrumAnalyzer source)
     {
         analyzer = source;
-        if (_bands.Count == 0)
-            SeedDefaults();
     }
 
-    public void SeedDefaults()
-    {
-        _bands.Clear();
-        AddPreset("Kick", 20f, 90f, "slice");
-        AddPreset("Bass", 40f, 180f, "melt");
-        AddPreset("Mid", 200f, 1200f, "invert");
-        AddPreset("Hi", 4000f, 16000f, "wave");
-    }
-
-    public AudioBandBinding AddPreset(string name, float hzLo, float hzHi, string effectId)
+    public AudioBandBinding AddPreset(string name, float hzLo, float hzHi, string effectId, int layerId = 0)
     {
         var band = new AudioBandBinding
         {
@@ -47,14 +37,48 @@ public class AudioBandRack : MonoBehaviour
             startNorm = AudioBandBinding.HzToNorm(hzLo),
             endNorm = AudioBandBinding.HzToNorm(hzHi),
             effectId = effectId,
+            layerId = layerId,
             color = Palette[_bands.Count % Palette.Length],
             attack = 0.6f,
             decay = 0.4f,
             sens = 1.15f,
+            gate = 0.12f,
+            hold = 0f,
             enabled = true
         };
         _bands.Add(band);
         return band;
+    }
+
+    public AudioBandBinding[] ExportBands()
+    {
+        return _bands.ToArray();
+    }
+
+    public void AddBand(AudioBandBinding band)
+    {
+        if (band == null)
+            return;
+        if (band.color.a < 0.05f)
+            band.color = Palette[_bands.Count % Palette.Length];
+        _bands.Add(band);
+    }
+
+    public void ImportBands(AudioBandBinding[] bands)
+    {
+        _bands.Clear();
+        if (bands == null)
+            return;
+
+        for (int i = 0; i < bands.Length; i++)
+        {
+            AudioBandBinding band = bands[i];
+            if (band == null)
+                continue;
+            if (band.color.a < 0.05f)
+                band.color = Palette[_bands.Count % Palette.Length];
+            _bands.Add(band);
+        }
     }
 
     public void RemoveAt(int index)
@@ -64,11 +88,33 @@ public class AudioBandRack : MonoBehaviour
         _bands.RemoveAt(index);
     }
 
-    public float GetDrive(string effectId)
+    public bool IsLayerBound(int layerId)
     {
-        if (string.IsNullOrEmpty(effectId))
+        if (layerId <= 0)
+            return false;
+
+        for (int i = 0; i < _bands.Count; i++)
+        {
+            AudioBandBinding b = _bands[i];
+            if (b.enabled && b.Drives(layerId))
+                return true;
+        }
+
+        return false;
+    }
+
+    public float GetLayerDrive(int layerId)
+    {
+        if (layerId <= 0)
             return 0f;
-        return _driveByEffect.TryGetValue(effectId, out float v) ? v : 0f;
+        return _driveByLayer.TryGetValue(layerId, out float v) ? v : 0f;
+    }
+
+    public float GetLayerHold(int layerId)
+    {
+        if (layerId <= 0)
+            return 0f;
+        return _holdByLayer.TryGetValue(layerId, out float v) ? v : 0f;
     }
 
     void Update()
@@ -78,7 +124,8 @@ public class AudioBandRack : MonoBehaviour
         if (analyzer == null)
             return;
 
-        _driveByEffect.Clear();
+        _driveByLayer.Clear();
+        _holdByLayer.Clear();
         float dt = Time.deltaTime;
 
         for (int i = 0; i < _bands.Count; i++)
@@ -90,20 +137,32 @@ public class AudioBandRack : MonoBehaviour
                 continue;
             }
 
-            float raw = analyzer.GetNormalizedRange(b.StartNorm, b.EndNorm) * b.sens;
-            b.raw = Mathf.Clamp01(raw);
+            float sensed = Mathf.Clamp01(analyzer.GetNormalizedRange(b.StartNorm, b.EndNorm) * b.sens);
+            float gate = Mathf.Clamp(b.gate, 0f, 0.95f);
+            float gated = sensed <= gate ? 0f : Mathf.InverseLerp(gate, 1f, sensed);
+            b.raw = gated;
 
-            // attack/decay: UI 0..1 → rates
-            float atkRate = Mathf.Lerp(2f, 28f, b.attack);
-            float decRate = Mathf.Lerp(1.2f, 18f, b.decay);
+            float atkRate = Mathf.Lerp(4f, 36f, b.attack);
+            float decRate = Mathf.Lerp(0.22f, 34f, b.decay);
             float rate = b.raw > b.level ? atkRate : decRate;
             b.level = Mathf.Lerp(b.level, b.raw, 1f - Mathf.Exp(-rate * dt));
 
-            if (string.IsNullOrEmpty(b.effectId))
+            NoteLayer(b.layerId, b);
+            if (b.share == null)
                 continue;
-
-            float prev = _driveByEffect.TryGetValue(b.effectId, out float p) ? p : 0f;
-            _driveByEffect[b.effectId] = Mathf.Max(prev, b.level);
+            for (int s = 0; s < b.share.Length; s++)
+                NoteLayer(b.share[s], b);
         }
+    }
+
+    void NoteLayer(int layerId, AudioBandBinding band)
+    {
+        if (layerId <= 0 || band == null)
+            return;
+        float prev = _driveByLayer.TryGetValue(layerId, out float p) ? p : 0f;
+        if (band.level < prev)
+            return;
+        _driveByLayer[layerId] = band.level;
+        _holdByLayer[layerId] = Mathf.Clamp01(band.hold);
     }
 }

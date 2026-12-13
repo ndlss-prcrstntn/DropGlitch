@@ -4,8 +4,8 @@ using System.IO;
 using UnityEngine;
 
 /// <summary>
-/// Reads live spectrum from DropGlitch audio tap helper
-/// (/tmp/dropglitch_levels.bin) — bypasses Unity Microphone permission hell on macOS.
+/// Live spectrum source. macOS reads the BlackHole helper file.
+/// Windows captures the default playback device with WASAPI loopback — no virtual cable.
 /// </summary>
 public class ExternalLevelsReader : MonoBehaviour
 {
@@ -19,11 +19,38 @@ public class ExternalLevelsReader : MonoBehaviour
     bool _hasData;
     float _lastWriteTime = -1f;
     DateTime _lastFileWrite = DateTime.MinValue;
+#if UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX
     Process _helper;
+#endif
+
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+    const int LoopbackFft = 2048;
+    const float LoopbackGain = 14f;
+    WasapiLoopbackTap _wasapi;
+    float[] _pcm;
+    float[] _fftWorkspace;
+    float[] _mags;
+    bool _formatLogged;
+    bool _errorLogged;
+#endif
 
     public bool HasFreshData => _hasData && (Time.realtimeSinceStartup - _lastWriteTime) < 1.0f;
     public float Rms => _rms;
     public float[] Bands => _bands;
+
+    public string TapError
+    {
+        get
+        {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+            if (_wasapi == null || _wasapi.IsRunning)
+                return null;
+            return _wasapi.Error;
+#else
+            return null;
+#endif
+        }
+    }
 
     void Start()
     {
@@ -33,17 +60,46 @@ public class ExternalLevelsReader : MonoBehaviour
 
     void Update()
     {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        PumpWasapi();
+#else
         TryRead();
+#endif
     }
 
     void OnDestroy()
     {
-        // Leave helper running so re-entering Play is instant; user can kill manually.
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        if (_wasapi != null)
+        {
+            _wasapi.Dispose();
+            _wasapi = null;
+        }
+#else
+        // Leave the macOS helper running so re-entering Play is instant.
+#endif
+    }
+
+    public void RestartTap()
+    {
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        _formatLogged = false;
+        _errorLogged = false;
+        if (_wasapi == null)
+            _wasapi = new WasapiLoopbackTap();
+        _wasapi.Restart();
+#else
+        EnsureHelperRunning();
+#endif
     }
 
     public void EnsureHelperRunning()
     {
-#if UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+        if (_wasapi == null)
+            _wasapi = new WasapiLoopbackTap();
+        _wasapi.Start();
+#elif UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX
         string projectRoot = Directory.GetParent(Application.dataPath)?.FullName;
         if (string.IsNullOrEmpty(projectRoot))
             return;
@@ -149,4 +205,71 @@ public class ExternalLevelsReader : MonoBehaviour
             UnityEngine.Debug.LogWarning("ExternalLevelsReader: " + e.Message);
         }
     }
+
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
+    void PumpWasapi()
+    {
+        if (_wasapi == null)
+            return;
+
+        if (!_formatLogged && !string.IsNullOrEmpty(_wasapi.FormatDescription))
+        {
+            _formatLogged = true;
+            _errorLogged = false;
+            UnityEngine.Debug.Log("DropGlitch " + _wasapi.FormatDescription);
+        }
+
+        if (!_wasapi.IsRunning && !string.IsNullOrEmpty(_wasapi.Error))
+        {
+            if (!_errorLogged)
+            {
+                _errorLogged = true;
+                UnityEngine.Debug.LogError("DropGlitch: " + _wasapi.Error);
+            }
+            return;
+        }
+
+        if (_pcm == null)
+        {
+            _pcm = new float[LoopbackFft];
+            _fftWorkspace = new float[LoopbackFft * 2];
+            _mags = new float[LoopbackFft / 2];
+        }
+
+        if (!_wasapi.TryCopyLatest(_pcm, out float rms))
+            return;
+
+        _rms = rms;
+        SpectrumFft.ComputeMagnitudes(_pcm, _fftWorkspace, _mags);
+        MapLoopbackBars(_mags, _mags.Length, _bands, LoopbackGain);
+        _lastWriteTime = Time.realtimeSinceStartup;
+        _hasData = true;
+    }
+
+    static void MapLoopbackBars(float[] mags, int binCount, float[] bars, float gain)
+    {
+        int usable = Math.Max(1, binCount - 1);
+        for (int i = 0; i < bars.Length; i++)
+        {
+            float t0 = (float)i / bars.Length;
+            float t1 = (float)(i + 1) / bars.Length;
+            int i0 = 1 + (int)(Math.Pow(t0, 2.2) * usable);
+            int i1 = 1 + (int)(Math.Pow(t1, 2.2) * usable);
+            if (i0 < 1) i0 = 1;
+            if (i0 > binCount - 1) i0 = binCount - 1;
+            if (i1 < i0 + 1) i1 = i0 + 1;
+            if (i1 > binCount) i1 = binCount;
+
+            float peak = 0f;
+            for (int s = i0; s < i1; s++)
+            {
+                if (mags[s] > peak)
+                    peak = mags[s];
+            }
+
+            float target = peak * gain;
+            bars[i] = target > 1f ? 1f : target;
+        }
+    }
+#endif
 }

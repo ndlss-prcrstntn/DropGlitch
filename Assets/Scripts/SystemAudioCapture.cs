@@ -70,7 +70,7 @@ public class SystemAudioCapture : MonoBehaviour
             return "Чтобы слышать ЗВУК ПК: Multi-Output (Динамики/AirPods + BlackHole) как выход Mac, " +
                    "здесь ★ BlackHole.";
 #elif UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-            return "Для звука ПК: Stereo Mix или VB-Audio Cable / VoiceMeeter.";
+            return "Звук ПК снимается с устройства вывода (WASAPI). Виртуальный кабель не нужен.";
 #else
             return "Нужен loopback input.";
 #endif

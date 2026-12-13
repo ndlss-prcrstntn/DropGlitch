@@ -143,7 +143,7 @@ public class FrequencyBarVisualizer : MonoBehaviour
         if (analyzer == null)
         {
             GUI.color = Color.red;
-            GUI.Label(new Rect(20, 20, 800, 30), "DropGlitch: analyzer missing — check Console for errors.");
+            GUI.Label(new Rect(20, 20, 800, 30), UiText.T("analyzer_missing"));
             return;
         }
 
@@ -173,10 +173,12 @@ public class FrequencyBarVisualizer : MonoBehaviour
 
         string[] lines = _hudProvider != null
             ? _hudProvider()
-            : new[] { "DropGlitch — spectrum" };
+            : new[] { UiText.T("spectrum_title") };
 
         GUI.color = Color.white;
         var style = new GUIStyle(GUI.skin.label) { fontSize = 15 };
+        if (UiText.Font != null)
+            style.font = UiText.Font;
         for (int i = 0; i < lines.Length; i++)
         {
             if (!string.IsNullOrEmpty(lines[i]))

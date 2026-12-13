@@ -1,0 +1,17 @@
+---
+description: New user-visible text must ship in Russian, English, Spanish, and Chinese
+alwaysApply: true
+---
+
+# Languages
+
+The running app speaks one language at a time: Russian, English, Spanish, or Chinese. The choice is stored in `language.txt` and changed only from Settings.
+
+Any new string the player can see — button, slider, status, dialog, empty state, or on-screen error — goes into `Assets/Scripts/UiText.cs` before it is shown. Each row is `ru`, `en`, `es`, `zh` in that order. Read it with `UiText.T("key")`. A value with a hole uses `{0}` and `UiText.F("key", value)`.
+
+```csharp
+{ "edge", A("Край", "Edge", "Borde", "边缘") },
+GUI.Label(rect, UiText.T("edge"));
+```
+
+Do not hardcode a caption in one language. Effect names use `fx_<id>`, object names use `obj_<kind>`. Developer logs and `SessionLog` stay as author notes and are not the player language.
